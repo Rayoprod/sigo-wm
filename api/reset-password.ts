@@ -38,8 +38,14 @@ export default async function handler(req: any, res: any) {
     return res.status(401).json({ error: 'Sesión de usuario no válida o expirada.' });
   }
 
-  // 2. Verificar rol de Administrador o Superadmin
-  const { data: userData } = await anonClient
+  // 2. Verificar rol de Administrador o Superadmin.
+  // La consulta debe ir con el JWT del solicitante: con el cliente anónimo
+  // el RLS de 'usuarios' devuelve 0 filas y todo admin recibía 403.
+  const callerClient = createClient(supabaseUrl, supabaseAnonKey, {
+    global: { headers: { Authorization: `Bearer ${token}` } },
+    auth: { autoRefreshToken: false, persistSession: false }
+  });
+  const { data: userData } = await callerClient
     .from('usuarios')
     .select('rol, es_superadmin')
     .eq('id', callerUser.id)
