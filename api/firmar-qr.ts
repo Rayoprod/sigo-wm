@@ -77,7 +77,10 @@ export default async function handler(req: any, res: any) {
   }
 
   const payload = String(req.body?.payload || '');
-  if (!payload || payload.length > MAX_PAYLOAD || !BASE64_REGEX.test(payload)) {
+  if (payload.length > MAX_PAYLOAD) {
+    return res.status(413).json({ error: 'El viaje tiene demasiados ítems para un solo QR. Divide la carga en más viajes.' });
+  }
+  if (!payload || !BASE64_REGEX.test(payload)) {
     return res.status(400).json({ error: 'Contenido del QR inválido.' });
   }
 

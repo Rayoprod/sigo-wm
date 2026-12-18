@@ -519,7 +519,11 @@ export class LogisticaComponent implements OnInit, OnDestroy {
 
     // Coordenadas de destino: buscamos en el pedido seleccionado, en el pedido
     // para ruta, o directamente en la cabecera (si el despachador la asignó).
-    const pedidoParaCoords = this.selectedPedido || this.selectedPedidoParaRuta;
+    // Solo se usa un pedido seleccionado si es el MISMO del viaje: desde el
+    // historial, selectedPedido puede ser otro pedido abierto antes, y el QR
+    // llevaría su folio y sus coordenadas.
+    const pedidoParaCoords = [this.selectedPedidoParaRuta, this.selectedPedido]
+      .find(p => p && p.id === cabecera.pedido_id) || cabecera?.pedidos || null;
     const rawLat = pedidoParaCoords?.lat_destino ?? cabecera?.pedidos?.lat_destino ?? null;
     const rawLng = pedidoParaCoords?.lng_destino ?? cabecera?.pedidos?.lng_destino ?? null;
     const latDestino = rawLat != null ? Number(rawLat) : null;
@@ -532,7 +536,7 @@ export class LogisticaComponent implements OnInit, OnDestroy {
       t: 'h',
       i: cabecera.id || '',
       pi: cabecera.pedido_id || '',
-      pf: this.selectedPedido?.folio || this.selectedPedidoParaRuta?.folio || '',
+      pf: pedidoParaCoords?.folio || '',
       pv: cabecera.placa_vehiculo || '',
       fd: new Date().toISOString(),
       ns: cabecera.numero_viaje_secuencial || 0,
@@ -744,20 +748,27 @@ export class LogisticaComponent implements OnInit, OnDestroy {
         })
         .filter(d => d.cantidad_viaje > 0);
 
+      // Se piden los ids reales: la app móvil usa el id del detalle como
+      // clave local, y un id temporal repetido entre viajes hacía que el
+      // segundo QR escaneado sobrescribiera los detalles del primero.
+      let detallesInsertados: any[] = [];
       if (detallesAInsertar.length > 0) {
-        const { error: detalleError } = await this.supabase
+        const { data: detData, error: detalleError } = await this.supabase
           .from('despachos_viajes_detalle')
-          .insert(detallesAInsertar);
-          
+          .insert(detallesAInsertar)
+          .select('id, pedido_item_id');
+
         if (detalleError) throw detalleError;
+        detallesInsertados = detData || [];
       }
 
       // Mostramos el QR generado
       // Reconstruimos los detalles guardados para enviarlos al generador QR
-      const detallesGenerados = detallesAInsertar.map((d, index) => {
+      const detallesGenerados = detallesAInsertar.map(d => {
         const matchedItem = this.viajeForm.items.find(i => i.id === d.pedido_item_id);
+        const insertado = detallesInsertados.find(x => x.pedido_item_id === d.pedido_item_id);
         return {
-          id: 'temp-' + index, // no estrictamente necesario para el movil si no lo lee
+          id: insertado?.id || '',
           pedido_item_id: d.pedido_item_id,
           cantidad_viaje: d.cantidad_viaje,
           descripcion: matchedItem?.descripcion,
@@ -964,6 +975,8 @@ export class LogisticaComponent implements OnInit, OnDestroy {
           usuarios:usuarios!despachos_viajes_cabecera_despachador_id_fkey (correo, nombre_completo),
           chofer_cabecera:usuarios!despachos_viajes_cabecera_chofer_id_fkey (nombre_completo),
           despachos_viajes_detalle (
+            id,
+            pedido_item_id,
             cantidad_viaje,
             pedidos_items (
               productos(descripcion, unidad_medida),

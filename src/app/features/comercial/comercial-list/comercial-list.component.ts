@@ -439,7 +439,7 @@ export class ComercialListComponent implements OnInit {
 
   async confirmarConversion() {
     this.displayConversionDialog = false;
-    await this.actualizarEstadoYStock(
+    const convertido = await this.actualizarEstadoYStock(
       this.pedidoAConvertir,
       this.nuevoEstadoConversion,
       this.tipoNuevoConversion,
@@ -455,8 +455,9 @@ export class ComercialListComponent implements OnInit {
     // Antes, solo se actualizaba el campo estado_pago del pedido sin crear la fila
     // en pagos. Con el trigger fn_sincronizar_pago_pedido esto revertía el estado
     // a PENDIENTE porque SUM(pagos) era 0.
+    // Si la conversión falló (p. ej. sin stock), no se registra ningún pago.
     const ep = this.conversionConfig.estadoPago;
-    if ((ep === 'PAGADO' || ep === 'PARCIAL') && this.pedidoAConvertir) {
+    if (convertido && (ep === 'PAGADO' || ep === 'PARCIAL') && this.pedidoAConvertir) {
       const total = Number(this.pedidoAConvertir.total) || 0;
       const montoPago = ep === 'PAGADO' 
         ? total 
@@ -464,7 +465,7 @@ export class ComercialListComponent implements OnInit {
 
       if (montoPago > 0) {
         const usuario = this.authService.currentUser();
-        await this.supabase
+        const { error: errPago } = await this.supabase
           .from('pagos')
           .insert({
             pedido_id: this.pedidoAConvertir.id,
@@ -473,6 +474,10 @@ export class ComercialListComponent implements OnInit {
             referencia_operacion: this.conversionConfig.referencia || 'Pago registrado al convertir cotización',
             usuario_id: usuario?.id
           });
+        if (errPago) {
+          alert('La venta se aprobó, pero no se pudo registrar el pago: ' + errPago.message +
+            '\nRegístralo desde "Cobrar".');
+        }
       }
     }
 
@@ -484,7 +489,7 @@ export class ComercialListComponent implements OnInit {
     this.loadPedidos(); // Revert dropdown
   }
 
-  async actualizarEstadoYStock(pedido: any, nuevoEstado: string, tipoNuevo: string, wasDeducted: boolean, willBeDeducted: boolean, estadoPagoForzado?: string, diasCredito?: number, lat_destino?: number | null, lng_destino?: number | null) {
+  async actualizarEstadoYStock(pedido: any, nuevoEstado: string, tipoNuevo: string, wasDeducted: boolean, willBeDeducted: boolean, estadoPagoForzado?: string, diasCredito?: number, lat_destino?: number | null, lng_destino?: number | null): Promise<boolean> {
      try {
          // 1. Manejo de inventario
          if (wasDeducted && !willBeDeducted) {
@@ -496,8 +501,13 @@ export class ComercialListComponent implements OnInit {
          // 2. Manejo de Finanzas y Logística al Anular
          let estadoPagoFinal = pedido.estado_pago;
          if (nuevoEstado === 'ANULADA') {
-            // Eliminar despachos pendientes
-            await this.supabase.from('despachos_viajes_cabecera').delete().eq('pedido_id', pedido.id);
+            // Eliminar solo los despachos pendientes (aún no salieron). Los
+            // viajes EN RUTA o ENTREGADOS se conservan: borrarlos perdía la
+            // evidencia de entrega y dejaba al chofer reintentando sincronizar
+            // una entrega cuyo viaje ya no existía.
+            await this.supabase.from('despachos_viajes_cabecera').delete()
+              .eq('pedido_id', pedido.id)
+              .eq('estado_viaje', 'ASIGNADO');
             // Eliminar pagos asociados
             await this.supabase.from('pagos').delete().eq('pedido_id', pedido.id);
             estadoPagoFinal = 'PENDIENTE';
@@ -530,9 +540,11 @@ export class ComercialListComponent implements OnInit {
          if (tipoNuevo === 'ORDEN_VENTA' && tipoOriginal === 'COTIZACION' && !estadoPagoForzado) {
              pedido.estado_pago = 'PENDIENTE';
          }
+         return true;
      } catch (e: any) {
          alert('Error procesando el cambio de estado: ' + e.message);
          this.loadPedidos();
+         return false;
      }
   }
 
@@ -613,7 +625,7 @@ export class ComercialListComponent implements OnInit {
         .from('pagos')
         .insert({
           pedido_id: this.selectedPedidoPagos.id,
-          monto_pagado: this.nuevoPago.monto,
+          monto_pagado: montoRondeado,
           metodo_pago: this.nuevoPago.metodo,
           referencia_operacion: this.nuevoPago.referencia,
           usuario_id: usuarioActual.id
@@ -622,7 +634,7 @@ export class ComercialListComponent implements OnInit {
       if (errPago) throw errPago;
 
       // 2. Calcular nuevo saldo para actualizar modelo local (el trigger DB fn_sincronizar_pago_pedido ya actualiza pedidos en PostgreSQL)
-      const nuevoTotalPagado = this.historialPagos.reduce((acc, p) => acc + Number(p.monto_pagado), 0) + this.nuevoPago.monto;
+      const nuevoTotalPagado = this.historialPagos.reduce((acc, p) => acc + Number(p.monto_pagado), 0) + montoRondeado;
       const nuevoSaldo = Number(this.selectedPedidoPagos.total) - nuevoTotalPagado;
       let nuevoEstadoPago = 'PARCIAL';
       
@@ -637,7 +649,7 @@ export class ComercialListComponent implements OnInit {
       const idx = this.pedidos.findIndex(p => p.id === this.selectedPedidoPagos.id);
       if (idx !== -1) {
         if (!this.pedidos[idx].pagos) this.pedidos[idx].pagos = [];
-        this.pedidos[idx].pagos.push({ monto_pagado: this.nuevoPago.monto });
+        this.pedidos[idx].pagos.push({ monto_pagado: montoRondeado });
         this.pedidos[idx].estado_pago = nuevoEstadoPago;
       }
 

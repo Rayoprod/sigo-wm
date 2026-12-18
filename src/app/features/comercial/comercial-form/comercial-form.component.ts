@@ -618,6 +618,18 @@ export class ComercialFormComponent implements OnInit {
 
     this.isSaving = true;
     try {
+      // Una venta solo se guarda si hay stock para todos sus productos: antes
+      // el pedido y el pago quedaban registrados aunque el descuento fallara.
+      if (this.tipo_documento === 'ORDEN_VENTA') {
+        const yaDescontada = !!this.pedidoIdAEditar &&
+          this.tipoDocumentoOriginal === 'ORDEN_VENTA' &&
+          (this.estadoOriginal === 'APROBADA' || this.estadoOriginal === 'COMPLETADA');
+        const faltante = await this.inventarioService.verificarStockParaVenta(
+          this.items, yaDescontada ? this.pedidoIdAEditar : null
+        );
+        if (faltante) { alert(faltante); return; }
+      }
+
       let clienteId = this.clienteActual.id;
 
       // Auto-crear cliente si no existe en BD
