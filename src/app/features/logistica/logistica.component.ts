@@ -513,7 +513,7 @@ export class LogisticaComponent implements OnInit, OnDestroy {
   }
 
   // --- GENERADOR DE QR COMPRIMIDO ---
-  generarPayloadQR(cabecera: any, detalles: any[]): string {
+  async generarPayloadQR(cabecera: any, detalles: any[]): Promise<string> {
     if (!cabecera) return '';
     const safeDetalles = Array.isArray(detalles) ? detalles : [];
 
@@ -561,16 +561,42 @@ export class LogisticaComponent implements OnInit, OnDestroy {
     const binary = Array.from(compressed).map((byte: any) => String.fromCharCode(byte)).join('');
     const base64Str = btoa(binary);
 
-    return `sigo_wm://${base64Str}`;
+    return this.firmarQR(base64Str);
   }
 
-  mostrarQR(viaje: any) {
+  /**
+   * Firma el QR en el servidor (api/firmar-qr.ts) con HMAC-SHA256 y
+   * vencimiento. La clave no puede estar en el navegador porque el bundle es
+   * público; la app móvil verifica la firma sin conexión.
+   */
+  private async firmarQR(payloadBase64: string): Promise<string> {
+    const { data } = await this.supabase.auth.getSession();
+    const token = data.session?.access_token || '';
+    const res = await fetch('/api/firmar-qr', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+      body: JSON.stringify({ payload: payloadBase64 })
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok || !body.qr) {
+      throw new Error(body.error || 'No se pudo firmar el código QR.');
+    }
+    return body.qr;
+  }
+
+  async mostrarQR(viaje: any) {
     if (!viaje || !viaje.despacho) return;
-    
+
     // Preparar detalles (usar lo que viene de la auditoría)
     const detalles = viaje.despacho.despachos_viajes_detalle || [];
-    this.qrPayload = this.generarPayloadQR(viaje.despacho, detalles);
+    this.qrPayload = '';
     this.displayQrModal = true;
+    try {
+      this.qrPayload = await this.generarPayloadQR(viaje.despacho, detalles);
+    } catch (e: any) {
+      this.displayQrModal = false;
+      alert('No se pudo generar el QR: ' + (e?.message || e));
+    }
   }
 
   async guardarViaje() {
@@ -739,10 +765,17 @@ export class LogisticaComponent implements OnInit, OnDestroy {
         };
       });
       
-      this.qrPayload = this.generarPayloadQR(cabeceraData, detallesGenerados);
-      this.displayQrModal = true; // Mostramos el QR!
-
       this.displayViajeModal = false;
+
+      // El viaje ya quedó guardado: si la firma falla, no es un error de
+      // registro y el QR puede volver a generarse desde el historial.
+      try {
+        this.qrPayload = await this.generarPayloadQR(cabeceraData, detallesGenerados);
+        this.displayQrModal = true; // Mostramos el QR!
+      } catch (qrError: any) {
+        alert('El viaje se registró, pero no se pudo generar el QR: ' + (qrError?.message || qrError) +
+          '\nPuedes generarlo luego desde el historial del pedido.');
+      }
       
       // Refrescar los ítems del pedido y la lista de pedidos
       delete this.itemsDelPedidoMap[this.selectedPedido!.id];

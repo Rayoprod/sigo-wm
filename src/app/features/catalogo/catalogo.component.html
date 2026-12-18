@@ -246,12 +246,14 @@
         <p-dropdown [options]="tiposMovimiento" [(ngModel)]="ajuste.tipo" appendTo="body"></p-dropdown>
     </div>
     <div class="field">
-        <label>Cantidad a {{ ajuste.tipo === 'ENTRADA' ? 'Sumar' : 'Restar' }}</label>
+        <label>Cantidad a {{ esEntrada(ajuste.tipo) ? 'Sumar' : 'Restar' }}</label>
         <p-inputNumber [(ngModel)]="ajuste.cantidad" [minFractionDigits]="2" [maxFractionDigits]="2"></p-inputNumber>
+        <small *ngIf="!esEntrada(ajuste.tipo)" class="block text-500 mt-1">Stock disponible: {{ (productoSeleccionado?.stock_actual || 0) | number:'1.2-2' }}</small>
+        <small *ngIf="!esEntrada(ajuste.tipo) && ajuste.cantidad > (productoSeleccionado?.stock_actual || 0)" class="block text-red-500 mt-1">La cantidad supera el stock disponible.</small>
     </div>
     <div class="field">
-        <label>Motivo / Observación</label>
-        <input type="text" pInputText [(ngModel)]="ajuste.motivo" placeholder="Ej: Compra a proveedor, Merma...">
+        <label>Motivo / Observación (opcional)</label>
+        <input type="text" pInputText [(ngModel)]="ajuste.motivo" placeholder="Ej: N.º de factura, lote de producción, merma...">
     </div>
     <ng-template pTemplate="footer">
         <button pButton label="Cancelar" icon="pi pi-times" class="p-button-text" (click)="displayModalAjuste=false"></button>
@@ -292,12 +294,12 @@
                 <td>{{ mov.fecha_movimiento | peruDate:'dd/MM/yyyy HH:mm' }}</td>
                 <td *ngIf="!productoSeleccionado">{{ mov.productos?.descripcion }}</td>
                 <td>
-                    <p-tag [value]="mov.tipo_movimiento"
-                           [severity]="mov.tipo_movimiento === 'ENTRADA' ? 'success' : (mov.tipo_movimiento === 'VENTA_AUTOMATICA' ? 'info' : 'warning')">
+                    <p-tag [value]="etiquetaTipo(mov.tipo_movimiento)"
+                           [severity]="esEntrada(mov.tipo_movimiento) ? 'success' : (mov.tipo_movimiento === 'VENTA_AUTOMATICA' ? 'info' : 'warning')">
                     </p-tag>
                 </td>
-                <td class="font-bold" [ngClass]="{'text-green-500': mov.tipo_movimiento === 'ENTRADA', 'text-red-500': mov.tipo_movimiento !== 'ENTRADA'}">
-                    {{ mov.tipo_movimiento === 'ENTRADA' ? '+' : '-' }}{{ mov.cantidad | number:'1.2-2' }}
+                <td class="font-bold" [ngClass]="{'text-green-500': esEntrada(mov.tipo_movimiento), 'text-red-500': !esEntrada(mov.tipo_movimiento)}">
+                    {{ esEntrada(mov.tipo_movimiento) ? '+' : '-' }}{{ mov.cantidad | number:'1.2-2' }}
                 </td>
                 <td>{{ mov.motivo }}</td>
                 <td class="text-sm text-500">{{ mov.usuarios?.nombre_completo || mov.usuarios?.correo }}</td>

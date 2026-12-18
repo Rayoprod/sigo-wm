@@ -94,9 +94,13 @@ export class CatalogoComponent implements OnInit {
 
   ajuste = { tipo: 'ENTRADA', cantidad: 0, motivo: '' };
   tiposMovimiento = [
-    { label: 'Entrada (Suma)', value: 'ENTRADA' },
+    { label: 'Entrada por compra a proveedor (Suma)', value: 'ENTRADA_COMPRA' },
+    { label: 'Entrada por producción (Suma)', value: 'ENTRADA_PRODUCCION' },
+    { label: 'Entrada (ajuste) (Suma)', value: 'ENTRADA' },
     { label: 'Salida / Merma (Resta)', value: 'SALIDA_MANUAL' }
   ];
+  esEntrada = InventarioService.esEntrada;
+  etiquetaTipo = InventarioService.etiquetaTipo;
 
   // ─────────────────────────────────────────────────────────────
 
@@ -200,6 +204,11 @@ export class CatalogoComponent implements OnInit {
 
   async guardarAjuste() {
     if (this.ajuste.cantidad <= 0) { alert('La cantidad debe ser mayor a cero.'); return; }
+    const disponible = Number(this.productoSeleccionado?.stock_actual) || 0;
+    if (!this.esEntrada(this.ajuste.tipo) && this.ajuste.cantidad > disponible) {
+      alert(`La cantidad supera el stock disponible (${disponible}).`);
+      return;
+    }
     this.isSavingAjuste = true;
     try {
       await this.inventarioService.registrarMovimientoManual(
