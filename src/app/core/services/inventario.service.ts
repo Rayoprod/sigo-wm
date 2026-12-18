@@ -20,18 +20,46 @@ export class InventarioService {
     }
 
     // Ajuste atómico vía RPC: el UPDATE de stock y el INSERT del movimiento
-    // ocurren en una sola transacción con bloqueo de fila. Se preserva el
-    // comportamiento actual: los ajustes manuales pueden dejar stock negativo.
+    // ocurren en una sola transacción con bloqueo de fila. La función rechaza
+    // cualquier salida o merma que deje el stock en negativo.
     const { error } = await this.supabase.rpc('ajustar_stock_atomico', {
       p_producto_id: productoId,
       p_tipo_movimiento: tipo,
       p_cantidad: cantidad,
       p_motivo: motivo,
       p_usuario_id: usuario.id,
-      p_validar_negativo: false
+      p_validar_negativo: true
     });
 
-    if (error) throw error;
+    if (error) {
+      if (InventarioService.esStockInsuficiente(error)) {
+        throw new Error(error.message || 'La cantidad supera el stock disponible.');
+      }
+      throw error;
+    }
+  }
+
+  /** Error que lanza ajustar_stock_atomico cuando el stock quedaría negativo. */
+  static esStockInsuficiente(error: any): boolean {
+    return error?.hint === 'STOCK_INSUFICIENTE'
+      || /supera el stock disponible|stock insuficiente/i.test(error?.message || '');
+  }
+
+  /** Tipos de entrada: suman stock. El resto (salida, merma, venta) resta. */
+  static esEntrada(tipo: string | null | undefined): boolean {
+    return ['ENTRADA', 'ENTRADA_COMPRA', 'ENTRADA_PRODUCCION'].includes((tipo || '').toUpperCase());
+  }
+
+  /** Nombre legible del tipo de movimiento para el formulario y el historial. */
+  static etiquetaTipo(tipo: string | null | undefined): string {
+    switch ((tipo || '').toUpperCase()) {
+      case 'ENTRADA_COMPRA': return 'Entrada por compra a proveedor';
+      case 'ENTRADA_PRODUCCION': return 'Entrada por producción';
+      case 'ENTRADA': return 'Entrada (ajuste)';
+      case 'SALIDA_MANUAL': return 'Salida / Merma';
+      case 'VENTA_AUTOMATICA': return 'Venta automática';
+      default: return tipo || '';
+    }
   }
 
   /*Descuenta automáticamente el inventario al aprobar una Orden de Venta
