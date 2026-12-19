@@ -87,6 +87,9 @@ export class InventarioService {
     // producto leía el mismo stock y ambas sobrescribían stock_actual. Ahora
     // el descuento y el registro del movimiento se ejecutan en una sola
     // transacción con bloqueo de fila, y la validación de stock negativo es real.
+    // Si un ítem falla (p. ej. stock insuficiente), se devuelven los ítems ya
+    // descontados de esta misma venta para no dejar el inventario a medias.
+    const descontados: { producto_id: string; cantidad: number }[] = [];
     for (const item of items) {
       const { error } = await this.supabase.rpc('ajustar_stock_atomico', {
         p_producto_id: item.producto_id,
@@ -97,8 +100,69 @@ export class InventarioService {
         p_validar_negativo: true
       });
 
-      if (error) throw error;
+      if (error) {
+        for (const hecho of descontados) {
+          await this.supabase.rpc('ajustar_stock_atomico', {
+            p_producto_id: hecho.producto_id,
+            p_tipo_movimiento: 'ENTRADA',
+            p_cantidad: hecho.cantidad,
+            p_motivo: `Reversión de venta no completada: ${folioPedido}`,
+            p_usuario_id: usuario.id,
+            p_validar_negativo: false
+          });
+        }
+        throw error;
+      }
+      descontados.push({ producto_id: item.producto_id, cantidad: Number(item.cantidad) });
     }
+  }
+
+  /**
+   * Comprueba, ANTES de guardar una venta, que haya stock para todos sus
+   * productos. Si la venta ya había descontado stock (edición de una venta
+   * aprobada), se suma lo que se va a reponer. Devuelve el mensaje de error
+   * o null si alcanza. La validación definitiva sigue siendo la del servidor
+   * (ajustar_stock_atomico), que bloquea la fila.
+   */
+  async verificarStockParaVenta(
+    items: { producto_id?: string | null; cantidad: number | null }[],
+    pedidoIdQueRepone?: string | null
+  ): Promise<string | null> {
+    const requerido = new Map<string, number>();
+    for (const it of items) {
+      if (!it.producto_id) continue;
+      requerido.set(it.producto_id, (requerido.get(it.producto_id) || 0) + (Number(it.cantidad) || 0));
+    }
+    if (requerido.size === 0) return null;
+
+    const ids = Array.from(requerido.keys());
+    const { data: productos, error } = await this.supabase
+      .from('productos')
+      .select('id, descripcion, stock_actual')
+      .in('id', ids);
+    if (error) throw error;
+
+    const repuesto = new Map<string, number>();
+    if (pedidoIdQueRepone) {
+      const { data: anteriores, error: errAnt } = await this.supabase
+        .from('pedidos_items')
+        .select('producto_id, cantidad')
+        .eq('pedido_id', pedidoIdQueRepone)
+        .not('producto_id', 'is', null);
+      if (errAnt) throw errAnt;
+      for (const a of anteriores || []) {
+        repuesto.set(a.producto_id, (repuesto.get(a.producto_id) || 0) + (Number(a.cantidad) || 0));
+      }
+    }
+
+    for (const prod of productos || []) {
+      const disponible = (Number(prod.stock_actual) || 0) + (repuesto.get(prod.id) || 0);
+      const necesita = requerido.get(prod.id) || 0;
+      if (necesita > disponible + 1e-9) {
+        return `La cantidad de "${prod.descripcion}" (${necesita}) supera el stock disponible (${disponible}).`;
+      }
+    }
+    return null;
   }
 
   /** Repone automáticamente el inventario al anular o editar una Orden de Venta */
